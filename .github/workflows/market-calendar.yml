@@ -78,3 +78,27 @@ jobs:
             git push
           fi
 
+      - name: Send calendar to Apps Script staging
+        env:
+          MC_INGEST_SECRET: ${{ secrets.MC_INGEST_SECRET }}
+          MC_INGEST_URL: ${{ secrets.MC_INGEST_URL }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          secret = os.environ.get('MC_INGEST_SECRET', '')
+          url = os.environ.get('MC_INGEST_URL', '')
+          if len(secret) < 32 or not url.startswith('https://script.google.com/macros/s/') or not url.endswith('/exec'):
+              raise SystemExit('Missing or invalid ingest configuration')
+          with open('market-calendar.json', encoding='utf-8') as f:
+              calendar = json.load(f)
+          body = json.dumps({'action':'stageCalendar','secret':secret,'calendar':calendar}).encode('utf-8')
+          request = urllib.request.Request(url, data=body, headers={'Content-Type':'application/json'}, method='POST')
+          try:
+              with urllib.request.urlopen(request, timeout=60) as response:
+                  result = json.load(response)
+          except Exception:
+              raise SystemExit('Ingest request failed; check deployment and permissions') from None
+          if result.get('ok') is not True or result.get('status') not in ('STAGED','UNCHANGED') or result.get('markets') != 16 or result.get('generatedAt') != calendar['generatedAt']:
+              raise SystemExit('Ingest rejected; check Apps Script executions')
+          print('INGEST PASS: 16/16 markets; ' + result['status'])
+          PY
